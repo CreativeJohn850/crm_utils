@@ -1,0 +1,9 @@
+[browser]
+gatherUsageStats = false
+
+[server]
+enableXsrfProtection = true
+
+[theme]
+font = "sans serif"
+primaryColor = "#257de0"

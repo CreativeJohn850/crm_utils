@@ -1,0 +1,23 @@
+# --- Private client data (PII) and credentials: never commit ---
+data/
+logs/
+plots/
+*.csv
+*.log
+*.xlsx
+scripts/config.ini
+config.ini
+
+# --- Python / IDE ---
+__pycache__/
+*.pyc
+.idea/
+.venv/
+venv/
+
+# Docker DB credentials
+.env
+# Joist scraper: credentials, raw HTML (may contain auth tokens), saved browser session
+scripts/joist.ini
+scripts/joist_htmls.ini
+scripts/.joist_session/

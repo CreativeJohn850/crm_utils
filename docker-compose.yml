@@ -1,0 +1,47 @@
+# PostgreSQL for the Creative Floors CRM.
+#   Start:   docker compose up -d
+#   Stop:    docker compose down          (data is kept in the volume)
+#   Wipe:    docker compose down -v       (DELETES ALL DATA, schema is recreated on next start)
+# Credentials come from .env (not committed). They must match scripts/config.ini.
+services:
+  db:
+    image: postgres:17.6
+    container_name: creative_floors_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: ${DB_NAME}
+      TZ: America/Chicago
+    ports:
+      # Bound to localhost only: the database is not reachable from the network.
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # Runs only the first time, when the volume is empty
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  dashboard:
+    # Growth dashboard -> http://localhost:8501
+    build: ./dashboard
+    container_name: creative_floors_dashboard
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_USER: ${DB_USER}
+      DB_PASSWORD: ${DB_PASSWORD}
+      DB_NAME: ${DB_NAME}
+    ports:
+      - "127.0.0.1:8501:8501"   # this computer only
+
+volumes:
+  pgdata:

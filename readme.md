@@ -1,139 +1,156 @@
-# CRM Introduction 
+# Creative Floors CRM data
 
-Read this in order to use CRM utils to export joist data into CreativeFloors local database pgAdmin.
-Until Joist is going to implement an api, data export is done manually and is both full and incremental.
+Joist (our estimating/invoicing app) has no API. This project downloads Joist's CSV exports,
+loads them into a local PostgreSQL database and shows a growth dashboard.
+Everything runs on this PC; client data never leaves it.
 
-1. Estimates - incremental, by month
-2. Clients - full always
-3. Invoices - incremental, by month
-
-For a full export of estimates or invoices, you get a file for each month (5years * 12 months =  a lot of clicks).
-For clients there is no incremental, you get the clients of all time.
-
----
-
-## 1. Order of export
-
-Export is done manually for each of the 3 types of data objects in joist. The order does not matter
-
-## 2. Order of import/ingestion
-
-Due to the lack of entry data validation, data usually contains a lot of mistakes and duplicates. 
-Estimates and Invoices are exported by month. Invoices use tab as separator.
-Either intentional, bug or misuse of the Joist platform, the clients usually arrive with duplicates names, 
-but different values for the fields. In order to take "the last version" of a client we take tha max value of the joist_client_id field.
-It means it was created later, so it contains the last version. We use the joist id because we actually do not have a date of creation for the user.
-In the case of new clients, this version of the ingester ads the creation date of the first estimate as the join_date of the user.
-Name and email_address suffer most of the corrections.
-
-
-## 3. How to run the ingestor [incremental]
-
-Incremental means that the estimator expects the database and tables to exist and contain some data.
-1. all_ingestor.py      --> main: to be executed
-2. ingest_data.py       --> util functions called by the all_ingestor.py
-
-The order of execution in main is, 
-1. Clients [uses estimates to add to clients only those who have an estimate]
-2. Estimates [requires the full_name to already exist in clients table: FK]
-3. Invoices  [requires the full_name to already exist in clients table: FK]
-
-
-
-### 3.1 Execution 
-Before executing the script, make sure the 3 csv files are present in /data/{folders}
-folders: clients, estimates, invoices with the corresponding names
-
-Configure the c_month variable with the month to be ingested and the date of the execution: ingestion_date_str
-
-Logger might work, in logs/old you have sample logs for the full ingester 
-
-### 3.2 Cleaner for string columns
-
-For all the entities, there is a method clean_df_cols that receives 2 parameters and returns a clean dataframe.
-First: dataframe to be cleaned
-Second: a python list of columns to be cleaned, each element of the list is a string. 
-This was configured for the column full_name of estimates and invoices and for all the rest of the string columns of clients. 
-
-This method replaces problematic characters with space, also strips the spaces before the value and after the value.
-It does happen, and that's the reason the strip is there. 
-
-## 4. How to run the ingestor full [first time]
-##### Pending review and documentation
-###### H6 Heading
+```
+Joist website ──(joist_export.py)──> data\*.csv ──(load_history.py)──> database ──> dashboard
+                 every Sunday 23:00 via Task Scheduler (weekly_job.bat)
+```
 
 ---
 
-## 2. Text Formatting
+## Using it
 
-This is **bold text** using two asterisks.
-This is **bold text** using two underscores.
+**Nothing to do week to week.** Every **Sunday at 23:00** the task "CreativeFloors Weekly Refresh"
+downloads the latest exports from Joist, updates the database and refreshes the dashboard.
+The PC must be on and you logged in; if it was off, the job runs the next time you log in.
 
-This is *italic text* using a single asterisk.
-This is *italic text* using a single underscore.
+### Where to see the results
 
-This is ***bold and italic text***.
-This is ***bold and italic text*** using both.
+| What | Where |
+|---|---|
+| **Dashboard**: revenue, growth, win rate, cities, top customers, pipeline | http://localhost:8501 |
+| Did the weekly job work? | `logs\weekly_job.log`; each run ends with `weekly job OK` or `weekly job FAILED` |
+| Rows that need a manual look (rejected rows, client names missing from the clients export) | `data\review\` (one file per type per run) |
+| Customer list (has an invoice), lead list (estimate, no invoice), all clients | `data\clients\customers.csv`, `leads.csv`, `all_clients.csv`; run `python exports.py` in `scripts\` |
+| Who is `CLIENT_00042`? | Any SQL client (e.g. pgAdmin) on `localhost:5432`: `SELECT full_name FROM client_alias WHERE client_code = 'CLIENT_00042';` |
 
-This is ~~strikethrough text~~.
+The dashboard shows clients only as codes (`CLIENT_00042`), never by name, so it can be shown to others.
 
-This is a paragraph with a `code snippet` inline.
+### Run it now (instead of waiting for Sunday)
 
-> This is a blockquote.
-> It can span multiple lines.
+```
+schtasks /run /tn "CreativeFloors Weekly Refresh"
+```
+Then check `logs\weekly_job.log`. Or open Task Scheduler, find the task, then Run.
 
----
+### When the job fails
 
-## 3. Lists
+Look at the end of `logs\weekly_job.log`. **A failed run never changes the data:** files are only
+replaced when all downloads pass their checks, and the database load is all-or-nothing.
 
-### Unordered List
+| Message in the log | What to do |
+|---|---|
+| `timed out at step "login"` | Joist password changed: update `scripts\joist.ini`, delete the folder `scripts\.joist_session`, then run the job again |
+| `timed out at step "..."` + screenshot | Joist changed its pages. See the screenshot in `logs\` and fix the selector in `scripts\joist_selectors.ini`. Test with `python joist_export.py --headed --dry-run` |
+| `looks incomplete, not replacing` | The download had fewer rows than the current file. Usually a temporary Joist problem; run the job again later |
+| `Docker Desktop did not start` | Start Docker Desktop by hand, then run the job again |
+| `... not listed in the Joist export dialog` | Only with `--month`: that month is not in Joist's export list (a brand-new current month is skipped automatically) |
 
-* Item 1
-* Item 2
-    * Sub-item 2.1
-    * Sub-item 2.2
-* Item 3
+### Manual options
 
-### Ordered List
+All of these run from the `scripts\` folder:
 
-1. First item
-2. Second item
-3. Third item
-    1. A sub-list item
-    2. Another sub-list item
+| Command | What it does |
+|---|---|
+| `python joist_export.py --dry-run` | Download and check the Joist files but replace nothing |
+| `python joist_export.py --month 2026-3` | Download one specific month (plus clients) |
+| `python joist_export.py --headed` | Same, with the browser visible |
+| `python load_history.py --dry-run` | Check what the database load would do, without writing |
+| `python exports.py` | Write the customer / lead / all-clients lists to `data\clients\` |
 
-### Task List
-
-- [x] Task 1 (completed)
-- [ ] Task 2 (not completed)
-- [ ] Task 3
-
----
-
-## 4. Links and Images
-
-This is a [link to Google](https://www.google.com).
-
-This is a link to a file in the same directory: [Local File Link](local-file.md).
-
-This is an image:
-![A cute dog](https://placedog.net/500/280)
-
-This is a link and an image combined:
-[![A cute dog](https://placedog.net/300/170)](https://placedog.net)
+`refresh.bat` (double-click) loads whatever CSVs are in `data\` and refreshes the dashboard.
+Use it if you exported files from Joist by hand.
 
 ---
 
-## 5. Code Blocks
+## How it works
 
-### Inline Code
+**Downloads (`scripts\joist_export.py`).** It logs in to Joist (the login is remembered in
+`scripts\.joist_session\`) and downloads:
+- the estimates and invoices of the **current month**;
+- in the first 7 days of a month, the **previous month** again, to catch late changes;
+- the **full clients list**.
 
-Here is some `inline code` for a simple function.
+Each file is checked (it is a Joist export and does not have fewer rows than the current file) before
+it replaces the old one in `data\`.
 
-### Fenced Code Block
+**Database load (`scripts\load_history.py`).** It reads all monthly files and the clients file, then:
+- adds new estimates, invoices and clients;
+- updates rows that changed in Joist;
+- leaves the rest untouched.
 
-```python
-def hello_world():
-  print("Hello, World!")
+Running it twice changes nothing the second time.
 
-# You can specify the language for syntax highlighting
+**Data folders:**
+```
+data\clients\Clients.csv                  full clients export (replaced every run)
+data\estimates\old\2026-9.csv             one file per month; existing months are replaced in place,
+data\estimates\2026\2026-12.csv           new months go to a <year> folder
+data\invoices\...                         same layout
+data\review\                              rows that need a manual look
+```
+
+**Known limitations of the data:**
+- Joist links estimates and invoices to clients **by name only**. A client whose name is spelled
+  differently is counted as a different client, and some names on estimates/invoices are not in the
+  clients export ("orphans", listed in `data\review\`).
+- An estimate or invoice **deleted in Joist stays in the database**.
+- Invoicing before 2022 is incomplete in Joist; payments are recorded reliably from 2022. The
+  dashboard shows these caveats.
+
+---
+
+## First-time setup (new PC)
+
+1. Install **Docker Desktop** and **Python 3.12+**.
+2. Install the packages and the browser used for the downloads:
+   ```
+   cd scripts
+   pip install -r requirements.txt
+   python -m playwright install chromium
+   ```
+3. Create the three private files (never commit them):
+   - `.env` (copy `.env.example`): database user, password, name, port
+   - `scripts\config.ini`: the same database settings
+     (`[DATABASE] DB_USER, DB_PASSWORD, DB_HOST=localhost, DB_PORT, DB_NAME`, `[PATHS] BASE_DIR`)
+   - `scripts\joist.ini`: `[JOIST] URL, EMAIL, PASSWORD`
+4. Start the database and dashboard: `docker compose up -d`.
+   The tables are created automatically.
+5. Put the historical Joist CSVs in `data\` (layout above) and load them:
+   `python load_history.py` (from `scripts\`).
+6. Register the weekly task (PowerShell, from the project folder):
+   ```powershell
+   $root = (Get-Location).Path
+   $action = New-ScheduledTaskAction -Execute "cmd.exe" -Argument "/c `"$root\weekly_job.bat`"" -WorkingDirectory $root
+   $trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Sunday -At "23:00"
+   $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Hours 1)
+   $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive
+   Register-ScheduledTask -TaskName "CreativeFloors Weekly Refresh" -Action $action -Trigger $trigger -Settings $settings -Principal $principal
+   ```
+
+**Database commands:** `docker compose up -d` (start), `docker compose down` (stop; the data is kept).
+After changing the dashboard code: `docker compose up -d --build dashboard`.
+
+---
+
+## Files
+
+| File | Purpose |
+|---|---|
+| `weekly_job.bat` | The scheduled job: download, then load, then refresh the dashboard (no pauses, logs to `logs\weekly_job.log`) |
+| `refresh.bat` | Manual: load the CSVs already in `data\` and refresh the dashboard |
+| `docker-compose.yml`, `db\init\01_schema.sql` | Database (PostgreSQL) and dashboard containers; table definitions |
+| `dashboard\` | The dashboard (Streamlit), reads the database read-only |
+| `scripts\joist_export.py` | Downloads the CSVs from Joist |
+| `scripts\joist_selectors.ini` | Where to click on Joist's pages (edit this if Joist changes its site) |
+| `scripts\load_history.py` | Loads the CSVs into the database |
+| `scripts\ingest_data.py` | Name-cleaning helpers used by `load_history.py` |
+| `scripts\anonymize.py` | Client codes (`CLIENT_00042`) and the `data\review\` files |
+| `scripts\exports.py` | Customer / lead / all-clients lists |
+| `CLAUDE.md` | Technical notes for Claude Code |
+
+**Private, never committed** (enforced by `.gitignore`): `data\`, `logs\`, `.env`,
+`scripts\config.ini`, `scripts\joist.ini`, `scripts\.joist_session\`.
