@@ -109,7 +109,7 @@ SELECT d.{num} AS number, d.date_issued, d.total::float AS total, {paid}
 FROM {table} d
 LEFT JOIN client_alias a ON a.full_name = d.full_name
 LEFT JOIN clients c      ON c.full_name = d.full_name
-WHERE d.date_issued IS NOT NULL
+WHERE d.date_issued IS NOT NULL {where}
 """
 
 
@@ -117,9 +117,10 @@ WHERE d.date_issued IS NOT NULL
 def load():
     eng = engine()
     inv = pd.read_sql(DOC_SQL.format(num="invoice_number", table="invoices",
-                                     paid="COALESCE(d.payment_received_less_refunds, 0)::float AS paid,"),
+                                     paid="COALESCE(d.payment_received_less_refunds, 0)::float AS paid,", where=""),
                       eng, parse_dates=["date_issued"])
-    est = pd.read_sql(DOC_SQL.format(num="estimate_number", table="estimates", paid=""),
+    est = pd.read_sql(DOC_SQL.format(num="estimate_number", table="estimates", paid="",
+                                     where="AND d.superseded_by IS NULL"),  # current versions only
                       eng, parse_dates=["date_issued"])
     for df in (inv, est):
         df["city"] = df["city"].fillna("").str.strip().str.title().replace("", "Unknown")

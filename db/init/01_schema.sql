@@ -35,7 +35,8 @@ CREATE TABLE IF NOT EXISTS estimates (
     date_created     TIMESTAMPTZ,
     ingested_date    DATE,
     ingested_time    TIMESTAMP,
-    source           TEXT DEFAULT 'joist'
+    source           TEXT DEFAULT 'joist',
+    superseded_by    BIGINT                     -- newer version of a revised estimate; NULL = current (load_history.py)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_estimates_estimate_number ON estimates (estimate_number);
 CREATE INDEX IF NOT EXISTS ix_estimates_full_name ON estimates (full_name);

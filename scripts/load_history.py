@@ -14,7 +14,8 @@ Steps
     2. upsert into the DB -- one transaction, all or nothing:
          new documents/clients are inserted, changed ones are updated, the rest untouched
     3. clients.join_date = first estimate date_created (where still empty)
-    4. assign anonymous client codes (client_alias)
+    4. mark revised estimates: estimates.superseded_by (see MARK_REVISIONS)
+    5. assign anonymous client codes (client_alias)
     Rows that need a human look go to data/review/ (private); the console/log shows counts only.
 
 Usage (from scripts/):
@@ -218,11 +219,77 @@ WHERE c.full_name = s.full_name AND c.join_date IS NULL;
 """)
 
 
+# Joist saves a revised estimate under a NEW number. Estimates of one client form one project
+# while each next estimate is created <= :days after the previous one (chain); an invoice for
+# the client in between starts a new project. The latest version (date_created) is current,
+# older versions get superseded_by = its number. Recomputed in full every run (idempotent).
+# Rows are flagged, not deleted: the monthly CSVs would bring deleted rows back. See issue #1.
+MARK_REVISIONS = text("""
+WITH o AS (
+    SELECT estimate_number, full_name, date_created,
+           lag(date_created) OVER w AS prev_created
+    FROM estimates
+    WHERE date_created IS NOT NULL
+    WINDOW w AS (PARTITION BY full_name ORDER BY date_created, estimate_number)
+), b AS (
+    SELECT o.*,
+           CASE WHEN prev_created IS NULL
+                  OR date_created - prev_created > make_interval(days => :days)
+                  OR EXISTS (SELECT 1 FROM invoices i
+                             WHERE i.full_name = o.full_name
+                               AND i.date_created > o.prev_created AND i.date_created <= o.date_created)
+                THEN 1 ELSE 0 END AS new_project
+    FROM o
+), p AS (
+    SELECT b.*, SUM(new_project) OVER (PARTITION BY full_name ORDER BY date_created, estimate_number) AS project
+    FROM b
+), l AS (
+    SELECT estimate_number,
+           NULLIF(FIRST_VALUE(estimate_number) OVER (PARTITION BY full_name, project
+                  ORDER BY date_created DESC, estimate_number DESC), estimate_number) AS newer
+    FROM p
+)
+UPDATE estimates e SET superseded_by = l.newer
+FROM l
+WHERE e.estimate_number = l.estimate_number AND e.superseded_by IS DISTINCT FROM l.newer
+""")
+
+# After-the-fact check: invoices (2022+, when invoicing in Joist is complete) whose amount
+# matches an earlier estimate of the same client (+/-1%). The latest such estimate should be
+# a current version; a falling share means the revision window is too wide.
+INVOICE_CHECK = text("""
+WITH m AS (
+    SELECT (SELECT e.superseded_by IS NULL FROM estimates e
+            WHERE e.full_name = i.full_name AND e.date_created <= i.date_created
+              AND abs(e.total - i.total) <= greatest(1, 0.01 * i.total)
+            ORDER BY e.date_created DESC LIMIT 1) AS current_version
+    FROM invoices i
+    WHERE i.date_issued >= DATE '2022-01-01' AND i.total > 0
+)
+SELECT count(current_version) AS matched, count(*) FILTER (WHERE current_version) AS ok FROM m
+""")
+
+
+def mark_revisions(conn, days):
+    conn.execute(text("ALTER TABLE estimates ADD COLUMN IF NOT EXISTS superseded_by BIGINT"))
+    changed = conn.execute(MARK_REVISIONS, {'days': days}).rowcount
+    total, superseded = conn.execute(text(
+        "SELECT count(*), count(superseded_by) FROM estimates")).one()
+    log.info(f"estimates: {superseded} of {total} are older versions of a revised estimate "
+             f"(window {days} days; {changed} flags changed) -> {total - superseded} current")
+    matched, ok = conn.execute(INVOICE_CHECK).one()
+    if matched:
+        log.info(f"invoice check: {ok} of {matched} invoices (2022+) that match an estimate "
+                 f"match a current version ({ok / matched:.0%})")
+
+
 def main():
     p = argparse.ArgumentParser(description='Load the full Joist history into PostgreSQL')
     p.add_argument('--config', default='config.ini')
     p.add_argument('--clients-file', type=Path, help='Full clients export (default: newest Clients-*.csv)')
     p.add_argument('--dry-run', action='store_true', help='Read and validate only; do not touch the DB')
+    p.add_argument('--revision-days', type=int, default=3,
+                   help='A new estimate for the same client within this many days is a revision (default 3)')
     args = p.parse_args()
     today = date.today()
 
@@ -266,6 +333,7 @@ def main():
             upsert_documents(conn, invoices, 'invoices', 'invoice_number')
             updated = conn.execute(SET_JOIN_DATE).rowcount
             log.info(f"clients: join_date set for {updated} clients")
+            mark_revisions(conn, args.revision_days)
         ensure_client_aliases(engine, log)
     finally:
         engine.dispose()

@@ -66,7 +66,8 @@ All scripts are run **from inside `scripts/`**.
 - `clients`: full_name, email_address, phone_mobile, phone_other, address, address_2, city,
   state_province, zip_postal_code, private_notes, joist_client_id, join_date, ingested_date
   ingested_time, source.
-- `estimates`: estimate_number, full_name, subtotal, tax, total, date_issued, date_created, ingested_date
+- `estimates`: estimate_number, full_name, subtotal, tax, total, date_issued, date_created, ingested_date,
+  superseded_by (NULL = current version, see revised estimates below)
 - `invoices`: invoice_number, full_name, subtotal, tax, total, date_issued, date_created,
   payment_received_less_refunds, ingested_date
 
@@ -152,6 +153,14 @@ User overwrites the Joist exports (`data/clients/Clients.csv`, `data/estimates/<
   documents by number — unique indexes `ux_estimates_estimate_number`, `ux_invoices_invoice_number`),
   unchanged rows untouched. Unchanged input → "0 inserted, 0 updated" (verified).
 - `--dry-run` validates without touching the DB.
+- Revised estimates (issue #1): Joist saves a revision under a NEW estimate number. After the
+  upsert, `mark_revisions` recomputes `estimates.superseded_by` (number of the newer version,
+  NULL = current): same client, next estimate created <= `--revision-days` (default 3) after
+  the previous one, no invoice in between -> same project, latest `date_created` wins. Flagged,
+  not deleted (the CSVs would re-insert deleted rows). The column is added automatically
+  (`ADD COLUMN IF NOT EXISTS`). Each run logs an invoice check: share of 2022+ invoices whose
+  matching estimate (same client, total +/-1%) is a current version (97% at 3 days).
+  Dashboard and any estimate count must filter `superseded_by IS NULL`.
 - Not handled: documents deleted in Joist stay in the DB.
 
 Customer/lead lists: `python exports.py`. Alias table uses a generated column → PostgreSQL 12+.
