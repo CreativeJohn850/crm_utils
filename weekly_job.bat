@@ -5,6 +5,9 @@ REM  1. scripts\joist_export.py  - download Joist exports into data\
 REM  2. scripts\load_history.py  - sync them into the database
 REM  3. restart dashboard        - show the new data
 REM  Output is appended to logs\weekly_job.log. Exit code 0 = OK.
+REM  Arguments are passed to joist_export.py, e.g. a full past month:
+REM     weekly_job.bat --month 2026-11
+REM  (no arguments = current month, + previous month in days 1-7)
 REM  For a manual run with visible output use refresh.bat instead.
 REM ==================================================================
 cd /d "%~dp0"
@@ -15,7 +18,7 @@ echo ===== %date% %time% weekly job start >> %LOG%
 
 echo [1/3] Joist export >> %LOG%
 pushd scripts
-python joist_export.py >> ..\%LOG% 2>&1 || (popd & goto :error)
+python joist_export.py %* >> ..\%LOG% 2>&1 || (popd & goto :error)
 popd
 
 echo [2/3] Database sync >> %LOG%

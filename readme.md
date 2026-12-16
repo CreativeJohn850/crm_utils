@@ -29,12 +29,43 @@ The PC must be on and you logged in; if it was off, the job runs the next time y
 
 The dashboard shows clients only as codes (`CLIENT_00042`), never by name, so it can be shown to others.
 
+### How the dashboard is started (and after a PC restart)
+
+The dashboard is not a Windows service. It is a **Docker container** (`creative_floors_dashboard`)
+run by **Docker Desktop**, next to the database container (`creative_floors_db`).
+
+| Who / what | How | When |
+|---|---|---|
+| **Docker Desktop** | Both containers have `restart: unless-stopped` in `docker-compose.yml`, so Docker starts them again whenever Docker Desktop starts (database first, then the dashboard once the database is healthy) | Each time Docker Desktop starts |
+| **Weekly job** (`weekly_job.bat`) | Starts Docker Desktop if needed (waits up to ~3 min), then `docker compose up -d --wait db dashboard`, loads the data, restarts the dashboard | Sunday 23:00, or at the next login if missed |
+| **You, by hand** | Double-click `refresh.bat`, or run `docker compose up -d` in this folder | Any time |
+
+**After a PC restart:**
+
+1. Nothing runs until you **log in** (Docker Desktop is a desktop app).
+2. Docker Desktop starts at login, **if** Docker Desktop → Settings → General →
+   *"Start Docker Desktop when you sign in to your computer"* is ticked. Keep it ticked.
+3. Docker then starts the database and the dashboard by itself (about 30–60 s). No script needed.
+4. Data is kept (Docker volume `pgdata`); the dashboard shows what was last loaded.
+5. Exception: if you stopped the containers yourself (`docker compose down` or *Stop* in
+   Docker Desktop), they stay off after a restart until the next weekly job or `refresh.bat`.
+
+**Dashboard not loading?** Open Docker Desktop (or run `refresh.bat`) and wait a minute.
+
 ### Run it now (instead of waiting for Sunday)
 
 ```
 schtasks /run /tn "CreativeFloors Weekly Refresh"
 ```
 Then check `logs\weekly_job.log`. Or open Task Scheduler, find the task, then Run.
+
+**Which months does a run load?** Joist exports whole months, so every run downloads the
+**full current month**, and in the first 7 days of a month also the **full previous month** again
+(e.g. a run on Dec 3 loads all of November + Dec 1-3). To re-load one specific past month
+(download + database + dashboard restart), run from this folder:
+```
+weekly_job.bat --month 2026-11
+```
 
 ### When the job fails
 

@@ -109,10 +109,14 @@ docker compose down         # stop, keep data
 `dashboard/` = Streamlit + Plotly app, service `dashboard` in docker-compose → http://localhost:8501
 (bound to 127.0.0.1). Reads the DB directly over a **read-only** session; queries never select
 `full_name` — clients appear only as `client_alias.client_code`. Data cached 5 min.
-Filters (one row): period, group by Month/Quarter/Year, city, job-size band.
-Charts: revenue per period, YoY growth (like-for-like months), rolling-12m trend, seasonality by
-year, estimates vs invoices, win rate by first-estimate cohort, new vs returning revenue, top 10
-customers (codes), revenue by city, job-size mix, open pipeline (90d), invoiced vs paid.
+Filters (one row, above the tabs, shared by both): period, group by Week (Mon-Sun)/Month/Quarter/Year,
+city, job-size band. Two tabs (`st.tabs`):
+- **KPIs**: 6 KPI tiles (revenue, invoices, average invoice, new customers, estimates sent, win rate,
+  each vs same months last year), estimates vs invoices, win rate by first-estimate cohort, top 10
+  customers (codes), open pipeline (90d).
+- **Financials**: revenue per period, YoY growth (like-for-like months), rolling-12m trend,
+  seasonality by year, new vs returning revenue, revenue by city, job-size mix, invoiced vs paid.
+Shared computations (KPI values, `monthly`/`per` series, helpers) run before the tabs.
 Colors follow the dataviz reference palette (light/dark). Rebuild after edits:
 `docker compose up -d --build dashboard`.
 Data caveats shown in the UI: invoicing before 2022 is incomplete in Joist; payments recorded reliably from 2022.
